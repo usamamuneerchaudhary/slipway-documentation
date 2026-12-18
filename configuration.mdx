@@ -7,8 +7,9 @@ description: "Every key is validated. Unknown keys are rejected with a did-you-m
 |---|---|---|
 | `name` | `CI` | Pipeline name shown by the provider. |
 | `drivers` | `github` | Map of provider to `true`/`false` or `enabled`, `path`, `options`, `raw`. See [Drivers](/drivers). |
-| `strict` | `false` | `true`: a feature the provider cannot express is a compile error. `false`: it is left out and reported as a warning. |
+| `strict` | `false` | `true`: a feature the provider cannot express is a compile error. `false`: it is left out, reported as a warning, listed in a box at the end of `slipway:compile` and in a `LEFT OUT` comment at the top of that provider's file. |
 | `guard` | `true` | Adds the `slipway-guard` job that runs `slipway:check`. |
+| `gate` | `false` | `true`, or a job name such as `'CI passed'`: one job that needs every CI job and fails if any of them failed or was cancelled. Require only that check in branch protection. See [Speed up CI](/speed-up-ci). |
 | `lockfile` | `true` | `true`: the project commits `composer.lock` (cache key, `composer audit --locked`). `false` for libraries. |
 | `artisan` | `php artisan` | Command used for Slipway's own commands and `key:generate`. `vendor/bin/testbench` for packages. |
 | `php` | `['8.3']` | PHP versions. Stages with `matrix => true` run on all of them; other stages use the newest. |
@@ -18,8 +19,9 @@ description: "Every key is validated. Unknown keys are rejected with a did-you-m
 | `triggers` | push to `main`, PRs | `push` (branches or `false`), `tags`, `pull_request` (`true`, `false` or target branches), `schedule` (cron, UTC), `manual`, `paths_ignore` (GitHub only). `slipway:init` asks for the push branch. |
 | `concurrency.cancel_superseded` | `true` | Cancel pull-request runs a newer push has made obsolete. Deploys are never cancelled mid-flight; they queue per environment. See [Out-of-order runs](/environments#out-of-order-runs). |
 | `timeouts.default` | `20` | Job timeout in minutes. |
-| `cache` | `true` | Cache Composer, npm, and Bun lockfiles. `false` turns every dependency cache off, including on GitHub, where `setup-node` is told not to add one of its own. |
+| `cache` | `true` | Cache dependencies (Composer, npm, Bun) and tool results (PHPStan, Pint, Pest). `false` turns every cache off, including on GitHub, where `setup-node` is told not to add one of its own. A map sets the parts: `['dependencies' => true, 'tools' => true, 'paths' => ['.phpstan-cache']]`. See [Provider behaviour](/provider-behaviour). |
 | `env` | `[]` | Non-secret environment variables for every job. |
+| `services` | `[]` | Versions and options for a service in every job that uses it, e.g. `['mysql' => ['version' => '8.0', 'tmpfs' => true]]`. A stage or step can override them. See [Inline steps and step keys](/inline-steps#services). |
 | `stages` | required | Ordered stages. See [Stages and steps](/stages-and-steps). |
 | `environments` | `[]` | Where the artifact is deployed. See [Environments](/environments). |
 | `artifact.paths` | app defaults | What `build-artifact` packs into the tarball (only paths that exist). |
