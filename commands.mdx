@@ -6,10 +6,10 @@ description: "Init, compile, check, validate, explain, test locally, and pin Git
 | Command | Purpose |
 |---|---|
 | `slipway:init [--preset=app\|package\|deploy] [--driver=*] [--branch=] [--force]` | Create the config from a preset. Asks which branch pushes should run on. `--branch=develop` skips the prompt. `--no-interaction` keeps `main`. The deploy preset uses that branch for staging. |
-| `slipway:compile [--config=] [--dry-run]` | Write the pipeline files. |
-| `slipway:check [--config=]` | Exit non-zero if the committed files differ from the config. |
+| `slipway:compile [--config=] [--dry-run]` | Write the pipeline files. Lists the features left out because `strict` is false, and the GitHub check names that changed since the committed workflow, so you can update branch protection. |
+| `slipway:check [--config=] [--no-actionlint]` | Exit non-zero if the committed files differ from the config. When [actionlint](https://github.com/rhysd/actionlint) is installed, it also lints the GitHub workflows (shellcheck integration off). |
 | `slipway:validate [--config=]` | Validate the config and policies without writing. |
-| `slipway:explain [--config=]` | Describe the pipeline in plain English. |
+| `slipway:explain [--config=]` | Describe the pipeline in plain English, including shards, runners, caches, the gate, and which jobs load a coverage driver. |
 | `slipway:drivers` | The provider capability matrix. |
 | `slipway:scan [--path=]` | Scan the repository for committed credentials. |
 | `slipway:verify {environment} [--url=] [--config=]` | Run an environment's health check from your machine. |
@@ -28,3 +28,5 @@ It warns if Docker is not on PATH. `--run` fails instead of starting containers 
 Uncommitted files can make a local run pass when CI would fail. The script warns when `git status --porcelain` is not empty. Pass `--clean` (or `./ci-local.sh --clean`) to clone `HEAD` into a detached worktree. Secrets still come from the project's `.env`.
 
 `--include-deploy` keeps deploy jobs in the script. Those may SSH or call a host.
+
+A sharded job runs the whole suite as shard 1 of 1. The gate job is left out. Services with `tmpfs` are started with their data directory in memory.
