@@ -1,0 +1,88 @@
+---
+title: "Raw overrides"
+description: "Merge provider YAML into the generated file: merge rules, removing keys, appending to lists, and how job ids are named."
+---
+
+`drivers.<name>.raw` is merged into the YAML Slipway generates for that provider. Use it for what the neutral config
+cannot express. Everything in `raw` is part of `config/slipway.php`, so the drift guard covers it.
+
+## Merge rules
+
+| In `raw` | Effect |
+|---|---|
+| a map | merges into the generated map, key by key, recursively |
+| a list or a scalar | replaces the generated value |
+| `'key' => null` | **removes** `key` from the generated YAML. When the generated YAML has no `key`, it is added as `null` (as GitHub needs for `workflow_dispatch:`). |
+| `'key+' => [...]` | appends the items to the generated list at `key` |
+| `'+key' => [...]` | prepends the items to the generated list at `key` |
+
+```php
+'drivers' => [
+    'github' => [
+        'enabled' => true,
+        'raw' => [
+            'on' => ['workflow_dispatch' => null],              // add manual runs
+            'jobs' => [
+                'test' => [
+                    'services' => null,                         // remove the generated services
+                    'timeout-minutes' => 45,                    // replace a value
+                    'steps+' => [                               // add a step at the end
+                        ['name' => 'Upload report', 'uses' => 'actions/upload-artifact@v7', 'with' => ['name' => 'junit', 'path' => 'junit.xml']],
+                    ],
+                ],
+            ],
+        ],
+    ],
+],
+```
+
+A marker on something that is not a list (`'permissions+' => [...]`) fails compilation.
+
+<Tip>
+Before reaching for `raw`, check whether the neutral config already does it: service versions and tmpfs
+(`services`), extra cache paths (`cache`), runners (`runner`), sharding (`shards`) and a gate job (`gate`) need no `raw`.
+</Tip>
+
+## Validation
+
+After merging, Slipway checks the final YAML before writing it, so mistakes fail at compile time instead of after the push:
+
+| Provider | Checks |
+|---|---|
+| GitHub Actions | every job has `runs-on` and `steps` (or `uses` for a reusable workflow); every step has `run` or `uses`; `needs` names jobs that exist |
+| GitLab CI/CD | every job has `script` (or `trigger`, `extends`, `run`); `stage` is listed under `stages`; `needs` names jobs that exist |
+| Bitbucket Pipelines | every step has a `script`; caches and services a step uses are defined |
+| CircleCI | every job has an executor and `steps`; workflow jobs exist; `requires` names jobs in the workflow |
+
+An override for a job id that Slipway did not generate is the classic mistake: the job was renamed or split, and the
+override stayed behind and created half a job. That fails compilation and names the jobs that do exist:
+
+```
+drivers.github: raw.jobs.ci-quality: Slipway generates no job [ci-quality], so this override creates a job without
+runs-on or steps. Generated jobs: ci-pint, ci-larastan, slipway-guard, test. Did you mean one of [ci-pint, ci-larastan]?
+```
+
+A **complete** job under a new id (it has `runs-on` and `steps`) is accepted with a warning, so you can still add jobs.
+
+`slipway:check` also runs [actionlint](https://github.com/rhysd/actionlint) on the GitHub workflows when it is
+installed (its shellcheck integration is off). Pass `--no-actionlint` to skip it.
+
+## Job ids
+
+Use these ids as keys under `raw.jobs` (GitHub, CircleCI) or at the top level (GitLab).
+
+| Job | Id | Name shown by the provider |
+|---|---|---|
+| a stage | the stage name: `test` | `Test` (dashes and underscores become spaces, first letter upper-case) |
+| one step of a `parallel` stage | `<stage>-<slug of the step label>`: `quality-pint`, `quality-composer-audit`, `ci-migrations` | `Quality: Pint` |
+| the drift guard | `slipway-guard` | `Slipway: pipeline drift check` |
+| the gate | `gate` | the `gate` name, e.g. `CI passed` |
+| an environment | `deploy-<environment>` | `Deploy: production` |
+| CircleCI approval | `approve-deploy-<environment>` | |
+
+The step label is the alias (`composer-audit` becomes `Composer audit`), the short class name for a class
+(`App\Ci\LintRoutes` becomes `Lint routes`), or the inline step's `name` (default: the first line of `run`). The slug
+is lower-case with every other character run replaced by `-`.
+
+The PHP matrix and shards do **not** change the id. They change the name GitHub shows: `Test (PHP 8.4)`,
+`Test (2/3)`, `Test (PHP 8.4, 2/3)`. Bitbucket has no job ids: each job is a step with that name.
