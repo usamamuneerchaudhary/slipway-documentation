@@ -51,10 +51,20 @@
         "pages": [
           "configuration",
           "stages-and-steps",
+          "inline-steps",
           "drivers",
+          "raw-overrides",
           "provider-support",
+          "provider-behaviour",
           "policies",
           "notifications"
+        ]
+      },
+      {
+        "group": "Guides",
+        "pages": [
+          "speed-up-ci",
+          "tia"
         ]
       },
       {

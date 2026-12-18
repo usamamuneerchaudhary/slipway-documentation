@@ -17,7 +17,7 @@ return [
 
     'stages' => [
         'quality' => ['pint', 'larastan', 'composer-audit', 'secret-scan'],
-        'test'    => ['matrix' => true, 'steps' => ['pest' => ['services' => ['mysql']]]],
+        'test'    => ['matrix' => true, 'steps' => ['pest' => ['parallel' => 4, 'shards' => 3, 'services' => ['mysql']]]],
         'build'   => ['build-artifact'],
     ],
 
@@ -28,6 +28,7 @@ return [
                          'verify' => ['url_secret' => 'PRODUCTION_URL'], 'options' => ['host' => 'app.example.com', 'user' => 'deploy', 'path' => '/var/www/app']],
     ],
 
+    'gate'     => 'CI passed',   // the one check branch protection needs
     'policies' => ['tests-before-deploy', 'approval-for-production', 'rollback-for-production'],
     'secrets'  => ['SSH_PRIVATE_KEY', 'SSH_KNOWN_HOSTS', 'STAGING_URL', 'PRODUCTION_URL'],
 ];

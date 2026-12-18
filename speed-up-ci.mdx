@@ -1,0 +1,115 @@
+---
+title: "Speed up CI"
+description: "A recipe: split quality checks, shard tests, keep the database in memory, cache tool results, and require one stable check."
+---
+
+A slow pipeline is usually one long test job and a quality job that waits for MySQL it never uses. This recipe fixes
+both, step by step, without `raw`. Each step stands on its own.
+
+## The result
+
+```php
+'gate' => 'CI passed',
+
+'services' => ['mysql' => ['version' => '8.0', 'tmpfs' => true]],
+
+'cache' => ['dependencies' => true, 'tools' => true],
+
+'stages' => [
+    'quality' => [
+        'parallel' => true,
+        'steps' => [
+            'pint' => ['diff_only' => true],
+            'larastan' => ['runner' => 'ubuntu-latest-4-cores'],
+            'composer-audit',
+        ],
+    ],
+    'test' => [
+        'runner' => 'ubuntu-latest-8-cores',
+        'steps' => ['pest' => ['parallel' => 4, 'shards' => 3, 'services' => ['mysql']]],
+    ],
+],
+```
+
+## 1. Split the quality checks
+
+`'parallel' => true` makes each step its own job, so Pint, Larastan and the audit run side by side instead of one
+after the other. Ask for services on the step that needs them (`'pest' => ['services' => ['mysql']]`, or
+`'services'` on an inline `run` step), not on the stage: stage services start for every job in the stage.
+
+## 2. Shard the tests
+
+```php
+'pest' => ['parallel' => 4, 'shards' => 3],
+```
+
+`shards` splits the suite into that many jobs; `parallel => 4` runs four processes inside each. Slipway generates the
+matrix and names the jobs `Test (1/3)`, `Test (2/3)`, `Test (3/3)` (with the PHP version when the stage is a matrix:
+`Test (PHP 8.4, 2/3)`). It uses each provider's native form: a GitHub matrix, GitLab `parallel:matrix`, one
+Bitbucket parallel step per shard, CircleCI `parallelism`. Every shard sees `$SLIPWAY_SHARD` (1-based) and
+`$SLIPWAY_SHARD_TOTAL`, and Pest runs `--shard="$SLIPWAY_SHARD/$SLIPWAY_SHARD_TOTAL"` (Pest 4 or later).
+
+A coverage minimum (`'coverage' => 80`) cannot be enforced per shard, because each shard only runs part of the suite;
+Slipway rejects that combination. To shard your own command, set `'shards' => 3` on the stage and read the two
+variables. Local runs (`slipway:run`, `ci-local.sh`) run the whole suite as shard 1 of 1.
+
+## 3. Keep the database in memory, and dump the schema
+
+`'tmpfs' => true` mounts MySQL's or Postgres's data directory in memory on GitHub Actions and in local runs. The
+health check is kept. Other providers start the service normally (compile warns).
+
+Migrating from scratch in every test process is often the slowest part of a Laravel suite. Commit a schema dump so
+`RefreshDatabase` loads one SQL file instead of running every migration:
+
+```bash
+php artisan schema:dump --prune   # writes database/schema/mysql-schema.sql; commit it
+```
+
+Loading a MySQL or Postgres dump needs the `mysql` or `psql` client. GitHub's hosted runners have both. On GitLab,
+Bitbucket and CircleCI the `php:*-cli` images do not: add `default-mysql-client` or `postgresql-client` through the
+driver's `bootstrap` option, or use an image that has it.
+
+## 4. Cache tool results
+
+With `cache.tools` (on by default), PHPStan, Pint and Pest keep their result caches between runs, per job and per
+shard. A second run of Larastan on a mostly unchanged codebase takes seconds. Add your own directories with
+`'cache' => ['paths' => [...]]`, or `'cache' => [...]` on one stage or step. See
+[provider behaviour](/provider-behaviour#cache) for how each provider stores them.
+
+## 5. Check only what a pull request changed
+
+```php
+'pint' => ['diff_only' => true],
+'larastan' => ['diff_only' => true],
+```
+
+On a pull request the tool only gets the PHP files the pull request adds or changes (compared with its target
+branch); on pushes it checks everything. Slipway fetches the full history for that job. PHPStan given a list of files
+reports errors in those files only, and a file that is not in your `phpstan.neon` paths is analysed when it is passed
+explicitly, so many teams keep Larastan on the whole codebase and rely on its result cache instead. CircleCI does not
+tell a job the target branch, so there the full check runs.
+
+## 6. Give the big job a big runner
+
+`runner` on a stage or step sets that job's runner only. A string is a GitHub `runs-on` label; a map sizes the job
+on every provider: `['github' => 'ubuntu-latest-8-cores', 'gitlab' => ['saas-linux-large-amd64'], 'circleci' => 'large', 'bitbucket' => '4x']`.
+
+Every job that does not collect coverage already runs with `coverage: none` (no Xdebug or PCOV loaded), which is the
+fastest setting. `slipway:explain` lists which jobs load a coverage driver.
+
+## 7. Require one stable check
+
+Splitting and renaming jobs changes their check names, and branch protection keeps waiting for the old ones.
+`'gate' => 'CI passed'` adds one job that needs every CI job and fails if any of them failed or was cancelled
+(skipped jobs are fine). Require **only** `CI passed` in branch protection and the job layout can change freely.
+
+`slipway:compile` compares the check names in the committed GitHub workflow with the new ones and lists what to change:
+
+```
+GitHub check names changed. Branch protection that requires the old names will wait for checks that never run.
+  Update the required status checks (Settings > Branches, or Rules > Rulesets):
+    - Quality
+    + Quality: Pint
+    + Quality: Larastan
+  Add 'gate' => 'CI passed' to the config and require only that check, so renames stop mattering.
+```

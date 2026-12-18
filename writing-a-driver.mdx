@@ -26,7 +26,8 @@ interface Driver
 ## The model you render
 
 - `Pipeline`: `name`, `triggers`, `jobs` (in execution order), `environments`, `declaredSecrets`, `cancelSuperseded`, `notifications`. Helpers: `stages()`, `job($id)`, `jobsFor($event, $branch)`.
-- `Job`: `id`, `name`, `stage`, `needs`, `phpVersions` (more than one = matrix), `extensions`, `coverage`, `node`, `tools`, `services`, `caches`, `steps`, `timeoutMinutes`, `environment`, `manual` (needs approval), `events`, `branches`, `tags`, `artifactPaths`, `consumesArtifact`, `env`.
+- `Job`: `id`, `name`, `stage`, `needs`, `phpVersions` (more than one = matrix), `extensions`, `coverage`, `node`, `tools`, `services`, `caches`, `steps`, `timeoutMinutes`, `environment`, `manual` (needs approval), `events`, `branches`, `tags`, `artifactPaths`, `consumesArtifact`, `env`, `runner` (driver name => runner for this job), `shards` (`isSharded()`, `shardNumbers()`), `fullHistory` (check out the full history and set `SLIPWAY_BASE_REF` to the pull request's target branch) and `gate` (the aggregate job: it must report failure when a job it needs failed or was cancelled).
+- `CacheDef`: `name`, `paths`, `keyFiles`. `isPerCommit()` marks a result cache: save it for every commit and restore the newest earlier save for the same job (and shard), instead of keying on `keyFiles`.
 - `Step`: `type` (`Run`, `ArtifactUpload`, `ArtifactDownload`), `name`, `run` (POSIX `sh`), `env`, `secrets` (**names**), `runOn` (`success` | `failure` | `always`).
 - `Triggers`: push branches, tag patterns, pull-request on/off and target branches, cron schedule, manual, ignored paths.
 
@@ -55,7 +56,10 @@ The compiler only reports a limitation for features the pipeline actually uses, 
     `AbstractDriver::assertOptions($options, ['allowed', 'keys'])` throws `InvalidArgumentException`; the compiler reports it as `drivers.<name>: …`.
   </Step>
   <Step title="Honour raw">
-    The driver's `raw` option is deep-merged over the generated structure (`AbstractDriver::deepMerge`: maps merge; lists and scalars replace).
+    Merge the driver's `raw` option with `AbstractDriver::mergeRaw()`: maps merge, lists and scalars replace, `null` removes a generated key, and `'key+'` / `'+key'` append or prepend to a list. Then check the merged document: throw `Drivers\RenderException` with every problem (the compiler reports each as `drivers.<name>: …`), and use `checkRawJobs()` to reject a `raw` entry for a job id you did not generate. `deepMerge()` is still there for drivers written before 1.11.
+  </Step>
+  <Step title="Report warnings through diagnostics">
+    `AbstractDriver` implements `Contracts\ReportsDiagnostics`. Call `beginRender()` at the start of `render()` (drivers are shared, so warnings must not leak between renders) and `diagnose('…')` for anything the user should see. The compiler prints them with its own warnings.
   </Step>
   <Step title="Fail fast in multi-line scripts">
     Providers that run a list of script lines can ignore a failure in the middle of a block. `AbstractDriver::failFast()` prefixes `set -e`.
@@ -68,7 +72,7 @@ The compiler only reports a limitation for features the pipeline actually uses, 
   </Step>
 </Steps>
 
-`AbstractDriver` also provides `jobEnv()`, `globPath()`, `bareDir()`, `stringOption()`, `assertNoExpressions()`, `successScripts()`, `containerSetup()`, `nodeInstall()`, `shellExports()` and `waitForPorts()` for providers that run jobs in plain containers.
+`AbstractDriver` also provides `mergeRaw()`, `checkRawJobs()`, `closest()`, `diagnose()`, `jobEnv()`, `globPath()`, `bareDir()`, `stringOption()`, `assertNoExpressions()`, `successScripts()`, `containerSetup()`, `nodeInstall()`, `shellExports()` and `waitForPorts()` for providers that run jobs in plain containers.
 
 ## Skeleton
 
@@ -105,11 +109,14 @@ final class CircleCiDriver extends AbstractDriver
 
     public function render(Pipeline $pipeline, array $options = []): string
     {
+        $this->beginRender();
         $this->assertOptions($options['options'] ?? [], ['resource_class']);
 
         $config = ['version' => 2.1, 'jobs' => [/* one entry per $pipeline->jobs */], 'workflows' => [/* ... */]];
+        $config = $this->mergeRaw($config, $options['raw'] ?? []);
+        // check $config here and throw RenderException([...]) for what the provider would reject
 
-        return Yaml::dump($this->deepMerge($config, $options['raw'] ?? []));
+        return Yaml::dump($config);
     }
 }
 ```

@@ -23,4 +23,6 @@ description: "Features a provider cannot express are left out with a warning, or
 
 Some of the "partial" entries need a one-time setting in the provider's UI (for example GitHub required reviewers, Bitbucket deployment environments, GitLab **Auto-cancel redundant pipelines**, CircleCI **Auto-cancel redundant workflows**, and the actual cron schedule on Bitbucket, GitLab, and CircleCI). Slipway prints exactly which one when it compiles.
 
-How superseded runs and per-environment deploy queues work is on [Out-of-order runs](/environments#out-of-order-runs).
+With `strict` off, every feature left out is listed in a box at the end of `slipway:compile` and in a `LEFT OUT` comment at the top of that provider's file, so a missing job cannot go unnoticed.
+
+What `concurrency` and `cache` become on each provider is on [Provider behaviour](/provider-behaviour). How superseded runs and per-environment deploy queues work is on [Out-of-order runs](/environments#out-of-order-runs).

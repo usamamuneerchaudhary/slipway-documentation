@@ -1,0 +1,112 @@
+---
+title: "Inline steps and step keys"
+description: "Every key an inline run step accepts, and the keys every step accepts for the job it runs in."
+---
+
+A stage lists steps. A step is a built-in alias (`'pint'`), an alias with options (`'larastan' => ['level' => 6]`),
+a class implementing `PipelineStep`, or an **inline step**: an array with a `run` command.
+
+## Keys on an inline step
+
+```php
+'stages' => [
+    'quality' => [
+        'parallel' => true,
+        'steps' => [
+            'pint',
+            [
+                'run' => 'php artisan schema:dump --prune && php artisan migrate --force',
+                'name' => 'Migrations',                       // job and step name; default: the first line of run
+                'env' => ['DB_LOG' => 'off'],                 // non-secret variables for this step
+                'secrets' => ['LICENSE_KEY'],                 // secret NAMES, read as $LICENSE_KEY
+                'services' => ['mysql' => ['version' => '8.0', 'tmpfs' => true]],
+                'runner' => ['github' => 'ubuntu-latest-4-cores'],
+                'cache' => ['.migrations-cache'],             // extra paths kept between runs
+            ],
+        ],
+    ],
+],
+```
+
+| Key | Type | What it does |
+|---|---|---|
+| `run` | string, required | POSIX `sh` command. Multi-line commands stop at the first failing line. |
+| `name` | string | Step name, and the job name suffix in a `parallel` stage (`Quality: Migrations`). The job id is built from it, see [job ids](/raw-overrides#job-ids). |
+| `env` | map | Non-secret variables for this step only. Stage `env` applies to the whole job. |
+| `secrets` | list | Secret names exposed as environment variables of the same name. Never put a value here. |
+| `services` | list or map | Service containers for the job this step runs in. See [services](#services). |
+| `runner` | string, list or map | The runner for the job this step runs in. See [runners](#runners). |
+| `cache` | list | Extra directories cached for the job this step runs in. |
+
+`services`, `runner` and `cache` configure the **job** the step runs in. In a stage without `parallel`, every step
+shares one job, so a service requested by one step is available to all of them. In a `parallel` stage each step is
+its own job, so the service only starts where it is needed. Use that to keep MySQL out of your lint jobs:
+
+```php
+// Before: stage-level services started MySQL for Pint and Larastan too.
+'ci' => ['parallel' => true, 'services' => ['mysql'], 'steps' => ['pint', 'larastan', 'pest']],
+
+// After: only the test job gets MySQL.
+'ci' => ['parallel' => true, 'steps' => ['pint', 'larastan', 'pest' => ['services' => ['mysql']]]],
+```
+
+## Keys every step accepts
+
+Built-in aliases and your own step classes also accept `runner` and `cache` next to their own options. Slipway takes
+them out before the step class sees its options:
+
+```php
+'larastan' => ['level' => 8, 'runner' => 'ubuntu-latest-4-cores', 'cache' => ['.phpstan-baseline-cache']],
+```
+
+Steps that share a job must agree on `runner`. Set `parallel => true` so each gets its own job, or set `runner` on the stage.
+
+## Services
+
+`services` is a list of names, a map of name to options, or a mix:
+
+```php
+'services' => ['mysql', 'redis'],
+'services' => ['mysql' => ['version' => '8.0', 'tmpfs' => true], 'redis'],
+```
+
+| Option | What it does |
+|---|---|
+| `version` | Image tag: `mysql` `8.0` runs `mysql:8.0`. |
+| `image` | A whole image reference instead, e.g. `mariadb:11`. Not together with `version`. |
+| `tmpfs` | Keep the data directory in memory. Faster, and the health check is kept. GitHub Actions and local runs only; the other providers start the service without it and compile prints a warning. |
+
+Set versions once for the whole pipeline with the top-level `services` key. A stage or step can still override them:
+
+```php
+'services' => ['mysql' => ['version' => '8.0', 'tmpfs' => true]],
+```
+
+Available services: `mysql`, `postgres`, `redis`. Slipway sets `DB_*` / `REDIS_*` variables for the job.
+
+## Runners
+
+| Form | Meaning |
+|---|---|
+| `'ubuntu-latest-8-cores'` | GitHub Actions `runs-on` label. |
+| `['self-hosted', 'linux']` | GitHub Actions `runs-on` label list. |
+| `['github' => '…', 'gitlab' => ['…'], 'circleci' => '…', 'bitbucket' => '2x']` | Per provider: GitHub `runs-on`, GitLab runner `tags`, CircleCI `resource_class`, Bitbucket step `size`. |
+
+A provider missing from the map uses its default runner (the driver's `runner`, `tags`, `resource_class` or `size`
+option), and compile warns once so the difference is not a surprise.
+
+## Commands and GitHub expressions
+
+GitHub Actions pastes `${{ }}` values into a script before the shell runs it, so a value an attacker controls
+becomes shell code. Slipway handles expressions in `run` like this:
+
+| Expression | What happens |
+|---|---|
+| `matrix.*`, `strategy.job-index`, `strategy.job-total`, `vars.*`, `github.sha`, `github.run_id`, `github.run_number`, `github.run_attempt`, `github.workflow`, `github.job`, `github.event_name`, `github.repository`, `runner.os`, … | Moved into the step's `env` automatically and read as `${SLIPWAY_MATRIX_SHARD}`, `${SLIPWAY_GITHUB_SHA}` and so on. |
+| `secrets.*` | Error: add the name to `secrets` and read `$NAME`. |
+| `github.event.*`, `github.head_ref`, `inputs.*` | Error: a pull request author controls these. Put them in stage `env` and read the variable, quoted. |
+| anything else | Error that tells you to set it in stage `env` and read it as `$VAR`. |
+
+Moved expressions are replaced with a shell variable, so they are not expanded inside single quotes. Only GitHub
+evaluates `${{ }}`; on other providers prefer the variables Slipway sets everywhere: `$SLIPWAY_SHA`, `$SLIPWAY_REF`,
+`$SLIPWAY_SHARD`, `$SLIPWAY_SHARD_TOTAL`.

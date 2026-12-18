@@ -14,27 +14,37 @@ description: "Stages run in order. Jobs inside one stage run in parallel. A step
 ],
 ```
 
-Stage options: `steps`, `matrix`, `parallel` (one job per step), `php` (a version, or `false` for no PHP), `services`, `timeout`, `on` (`pull_request`, `push`, `tag`, `schedule`, `manual`), `env`, `extensions`.
+Stage options: `steps`, `matrix`, `parallel` (one job per step), `php` (a version, or `false` for no PHP), `services`, `timeout`, `on` (`pull_request`, `push`, `tag`, `schedule`, `manual`), `env`, `extensions`, `runner`, `shards` (split the stage's job, see [Sharding](#sharding)) and `cache` (extra paths to keep between runs).
+
+Every step also accepts `runner` and `cache` for the job it runs in. Inline steps take `run`, `name`, `env`, `secrets`, `services`, `runner` and `cache`. See [Inline steps and step keys](/inline-steps).
 
 ## Built-in aliases
 
 | Alias | Does | Options |
 |---|---|---|
-| `pint` | `vendor/bin/pint --test` | none |
-| `larastan` / `phpstan` | PHPStan analysis | `level`, `memory_limit` |
+| `pint` | `vendor/bin/pint --test` (with `--cache-file` when tool caches are on) | `diff_only` |
+| `larastan` / `phpstan` | PHPStan analysis, keeping its result cache when tool caches are on | `level`, `memory_limit`, `diff_only`, `tmp_dir` (the `tmpDir` your `phpstan.neon` sets) |
 | `composer-validate` | `composer validate --no-interaction --strict` | `strict` (default `true`) |
 | `composer-audit` | `composer audit` (adds `--locked` when `lockfile` is true) | none |
 | `npm-audit` | `npm audit` | `level` |
 | `npm-test` | `npm ci && npm test` (or `npm run <script>`); needs `node` | `script` |
 | `rector` | `vendor/bin/rector process --dry-run`: reports changes, never rewrites files | `config` |
 | `secret-scan` | `slipway:scan`: scans the files git tracks (plus untracked, non-ignored files), so a local gitignored `.env` is never reported | none |
-| `pest` / `phpunit` | Run the tests; prepares `.env` and the app key | `parallel`, `coverage` (`true` or a minimum %), `services`, `testsuite`, `prepare_env`; Pest also has `tia` |
+| `pest` / `phpunit` | Run the tests; prepares `.env` and the app key | `parallel` (`true` or a number of processes), `coverage` (`true` or a minimum %), `services` (a list, or a map with options), `testsuite`, `prepare_env`; Pest also has `shards` and `tia` |
 | `infection` | Mutation testing with Infection. Opt-in; not in the default presets. Coverage is always collected with PCOV. | `min_msi`, `min_covered_msi`, `threads`, `config`, `git_diff`, `only_covering_tests`, `prepare_env` |
 | `build-assets` | Install frontend dependencies and build | `preset` (`npm`, `vite`, `bun`), `script` |
 | `sentry` | Inject and upload source maps with the locked `@sentry/cli` | `org`, `project`, `path` (default `public/build`), `token` (secret name, default `SENTRY_AUTH_TOKEN`) |
 | `build-artifact` | Packs **one** tarball, `slipway-build.tar.gz` | `paths`, `optimize` |
 
-Available `services`: `mysql`, `postgres` and `redis`. They start as throwaway containers and the connection settings are exported as environment variables for the job.
+Available `services`: `mysql`, `postgres` and `redis`. They start as throwaway containers and the connection settings are exported as environment variables for the job. Set a `version`, a whole `image` or `tmpfs` per service, for example `['mysql' => ['version' => '8.0', 'tmpfs' => true]]`. See [Services](/inline-steps#services).
+
+`diff_only` on `pint` and `larastan` checks only the PHP files a pull request changes. Slipway fetches the full history for that job. On pushes the whole codebase is checked.
+
+## Sharding
+
+`'pest' => ['parallel' => 4, 'shards' => 3]` splits the suite into three jobs named `Test (1/3)`, `Test (2/3)` and `Test (3/3)`, each running four processes. In a PHP matrix the names become `Test (PHP 8.4, 2/3)`. Slipway uses each provider's own form: a GitHub matrix, GitLab `parallel:matrix`, one Bitbucket parallel step per shard and CircleCI `parallelism`.
+
+Each shard sees `$SLIPWAY_SHARD` (1-based) and `$SLIPWAY_SHARD_TOTAL`. Set `'shards' => 3` on a stage to shard your own commands with them. PHPUnit cannot shard, and a coverage minimum is rejected with shards because each shard runs only part of the suite. Local runs execute the whole suite as shard 1 of 1.
 
 ## Asset presets
 
@@ -52,9 +62,7 @@ Bun needs an exact version in config, for example `'bun' => '1.2.21'`. Slipway i
 
 `'pest' => ['tia' => true]` writes `.github/workflows/tia-baseline.yml` (GitHub only) following [Pest's TIA workflow](https://pestphp.com/docs/tia). The pull-request test command stays a full suite. CI records a shared baseline on a schedule (default `0 3 * * *`) and on pushes to the first push branch.
 
-Optional map: `php`, `schedule` (5-field cron), `coverage` (`xdebug` or `pcov`, default `xdebug`), `parallel`. When `parallel` is omitted, the baseline matches the Pest step. An explicit `tia.parallel` that the Pest step does not use is a compile warning.
-
-`php artisan slipway:tia` appends `pest()->tia()->locally()->baselined()` to an existing `tests/Pest.php`. It does not create that file. Removing `tia` from the config does not delete an already committed baseline workflow; delete `.github/workflows/tia-baseline.yml` yourself.
+Options, how the baseline is built and refreshed, and how developers use it: [Pest TIA in CI](/tia).
 
 ## Infection
 

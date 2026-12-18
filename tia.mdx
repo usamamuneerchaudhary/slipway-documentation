@@ -1,0 +1,64 @@
+---
+title: "Pest TIA in CI"
+description: "How 'tia' => true builds and refreshes the test impact analysis baseline, and how developers use it."
+---
+
+Pest's test impact analysis (TIA) runs only the tests affected by your changes. It needs a **baseline**: a record of
+which tests cover which files, made by one full run with coverage. Slipway builds that baseline in CI so nobody has
+to record it by hand.
+
+```php
+'stages' => [
+    'test' => ['steps' => ['pest' => ['parallel' => true, 'tia' => true]]],
+],
+```
+
+```bash
+php artisan slipway:compile   # writes .github/workflows/tia-baseline.yml next to slipway.yml
+php artisan slipway:tia       # adds pest()->tia()->locally()->baselined() to tests/Pest.php
+```
+
+`slipway:tia` appends to an existing `tests/Pest.php` (or `--path`); it does not create the file. `--filtered` narrows PHPUnit to the affected test files, and `--directory` sets where TIA keeps its data, relative to the project root.
+
+## What the baseline workflow does
+
+`.github/workflows/tia-baseline.yml` is a separate GitHub Actions workflow (TIA baselines are GitHub-only). It runs:
+
+| When | Why |
+|---|---|
+| every push to the first branch in `triggers.push` | the baseline follows the default branch |
+| on a schedule, `0 3 * * *` (UTC) by default | catches coverage changes that no push to that branch caused |
+| by hand (`workflow_dispatch`) | re-record after a large refactor |
+
+One job, `Pest TIA baseline`, checks out the full history, sets up PHP with a coverage driver (`xdebug` by default,
+`pcov` if you set it), installs dependencies and records the baseline with
+`vendor/bin/pest --tia --coverage --fresh` (plus `--parallel` when your Pest step runs in parallel). It then asks Pest
+where the baseline file is (`pest --baseline`) and uploads it as the artifact `pest-tia-baseline`, kept for 30 days.
+
+Change the details on the step:
+
+```php
+'pest' => ['parallel' => true, 'tia' => [
+    'php' => '8.4',             // default: the newest version in 'php'
+    'schedule' => '0 4 * * 1',  // default: '0 3 * * *'
+    'coverage' => 'pcov',       // default: 'xdebug'
+    'parallel' => false,        // default: same as the Pest step
+]],
+```
+
+An explicit `tia.parallel` that the Pest step does not use is a compile warning.
+
+## What it does not change
+
+The pull-request test job still runs the **whole** suite. `locally()` turns TIA on for developers' machines only, so a
+stale or missing baseline can never make CI skip a test.
+
+## How developers use it
+
+`baselined()` makes a local `vendor/bin/pest --tia` start from the newest baseline CI recorded. Pest finds the latest
+successful run of the baseline workflow and downloads its `pest-tia-baseline` artifact through the GitHub CLI, so each
+developer needs `gh` installed and `gh auth login` done, with read access to the repository's Actions.
+
+If you rename the workflow file, pass its name: `pest()->tia()->locally()->baselined('my-baseline.yml')`.
+
+Removing `tia` from the config does not delete a committed `tia-baseline.yml`; delete it yourself.
