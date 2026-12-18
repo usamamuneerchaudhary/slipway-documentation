@@ -52,8 +52,10 @@ Useful pieces:
 
 - `Step::run($name, $command, $env = [], $secrets = [], $runOn = 'success')`. `runOn` is `success`, `failure` or `always`. Commands are **POSIX `sh`**, not bash.
 - `Step::ARTISAN` is a token replaced with the configured `artisan` command (`php artisan` or `vendor/bin/testbench`). `Step::LOCKED` is replaced with ` --locked` when the project has a `lockfile`, and with nothing otherwise.
-- `$secrets` lists secret **names** the step needs. The driver exposes each as an environment variable of the same name, so the command reads `$NAME`. Never interpolate a secret into the command text, and never write a GitHub expression in a command: the GitHub driver rejects it.
-- `Contribution` is immutable and fluent: `withNode()`, `withServices(['mysql'])`, `withArtifact([...paths])`, `withEnv([...])`, `withCoverage('pcov')`, `withoutDevDependencies()`.
+- `$secrets` lists secret **names** the step needs. The driver exposes each as an environment variable of the same name, so the command reads `$NAME`. Never interpolate a secret into the command text. Avoid GitHub expressions in a command: the GitHub driver moves only a few safe ones into `env` and rejects the rest. Read `$SLIPWAY_SHA`, `$SLIPWAY_REF`, `$SLIPWAY_SHARD` and `$SLIPWAY_SHARD_TOTAL` instead, which every provider sets.
+- `Contribution` is immutable and fluent: `withNode()`, `withServices(['mysql'])`, `withServiceOptions(['mysql' => ['version' => '8.0']])`, `withArtifact([...paths])`, `withEnv([...])`, `withCoverage('pcov')`, `withoutDevDependencies()`, `withShards(3)`, `withCache(CacheDef::results('name', ['.my-cache/']))` and `withFullHistory()` (the step compares against the pull request's target branch in `$SLIPWAY_BASE_REF`).
+- Users can put `runner` and `cache` next to your step's options. Slipway takes them out before `contribute()` sees the options, so do not use those option names.
+- A step whose tool keeps a result cache can implement `Contracts\CachesResults`. Slipway calls `withResultCache(true)` before `contribute()` when `cache.tools` is on (the default); add the cache flags and a `CacheDef::results(...)` only then. A step used on its own has the cache off.
 - Extend `AbstractStep` to get option validation (`$this->options($options, ['level' => 'int|string'])` rejects unknown keys and wrong types) and `shellSafe()` for values that end up in a command line.
 
 Throw `InvalidArgumentException` for bad options; the message is reported with its config path.
