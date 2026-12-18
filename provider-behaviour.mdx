@@ -1,0 +1,54 @@
+---
+title: "Provider behaviour: concurrency and caches"
+description: "What `concurrency` and `cache` become on GitHub Actions, GitLab CI/CD, Bitbucket Pipelines and CircleCI."
+---
+
+The same config compiles to four providers, but they do not offer the same controls. This page says exactly what
+each setting turns into. `php artisan slipway:drivers` prints the full support matrix.
+
+## Concurrency
+
+`concurrency.cancel_superseded` (default `true`):
+
+| Provider | What Slipway generates | What you must do |
+|---|---|---|
+| GitHub Actions | A workflow `concurrency` group per branch (`${{ github.workflow }}-${{ github.ref }}`) with `cancel-in-progress` true **only for pull requests**. Pushes are never cancelled, so a deploy in progress always finishes. Each environment gets its own group (`slipway-deploy-<env>`, never cancelled), so deploys queue. | Nothing. |
+| GitLab CI/CD | Every job except deploys is `interruptible: true`. Deploys use `resource_group: <env>`, one at a time. | Turn on **Settings > CI/CD > General pipelines > Auto-cancel redundant pipelines**. |
+| Bitbucket Pipelines | Nothing: the YAML has no way to cancel superseded runs. The feature is listed under `LEFT OUT` in the file header and in the `slipway:compile` box. | Nothing possible in YAML. |
+| CircleCI | Deploys get a `serial-group` per environment, which queues them and skips an older pipeline behind a newer one. | Turn on **Project Settings > Advanced > Auto-cancel redundant workflows**. |
+
+With `strict => true`, a feature the provider cannot express (Bitbucket here) fails compilation instead.
+
+## Cache
+
+```php
+'cache' => true,   // dependencies and tool results
+'cache' => false,  // nothing
+'cache' => ['dependencies' => true, 'tools' => true, 'paths' => ['.phpstan-cache']],
+```
+
+Two kinds of cache are generated:
+
+* **Dependencies** (`composer`, `node`, `bun`): keyed on the lockfile (`composer.lock`, or `composer.json` when
+  `lockfile => false`; `package-lock.json`; `bun.lock`), per PHP version. A new lockfile means a new cache.
+* **Results** (`phpstan`, `pint`, `pest`, and every path under `cache.paths` or a stage or step `cache`): their content
+  changes on every run, so they are saved for each commit and restored from the newest earlier save of the same
+  job (and shard). Turn the built-in ones off with `'tools' => false`.
+
+| Tool | What is cached | How |
+|---|---|---|
+| Larastan | PHPStan's result cache | `TMPDIR` points PHPStan's default `tmpDir` at `.slipway-cache/phpstan`. If your `phpstan.neon` sets `tmpDir`, pass it as `'larastan' => ['tmp_dir' => 'build/phpstan']` and that directory is cached instead. |
+| Pint | Pint's file cache | `--cache-file=.slipway-cache/pint/pint.cache`. Needs Pint 1.15 or later. A file that still breaks the style is checked again on every run, so the cache never hides a failure. |
+| Pest / PHPUnit | PHPUnit's cache directory (test results, coverage analysis) | `--cache-directory=.slipway-cache/phpunit` |
+
+`.slipway-cache/` starts with a dot, so Pint and PHPStan do not analyse it. Add it to `.gitignore`.
+
+| Provider | Dependencies | Results |
+|---|---|---|
+| GitHub Actions | `actions/cache`, key `<name>-<os>-php-<version>-<hash of lockfile>`, restored by prefix | key `<name>-<os>-php-<version>-<job>[-<shard>]-<sha>`, restored from the newest key with the same prefix |
+| GitLab CI/CD | `cache:key:files` with a `<name>-php<version>` prefix | one cache per job (and shard), key `<name>-php<version>-<job>`, overwritten by each successful run. Paths must be inside the project. |
+| Bitbucket Pipelines | `definitions.caches` keyed on the lockfile | a cache per job without a key file: Bitbucket keeps the first upload until it expires after a week, then saves a fresh one |
+| CircleCI | `restore_cache` / `save_cache` with `{{ checksum "composer.lock" }}` | key `v1-<name>-php<version>-<job>[-<node index>]-{{ .Revision }}`, restored by prefix |
+| Local runs (`ci-local.sh`) | none | none |
+
+Cache paths must be relative paths inside the project (GitLab cannot cache anything else).
